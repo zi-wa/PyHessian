@@ -103,7 +103,7 @@ class hessian():
         device = self.device
 
         eigenvalues = []
-        eigenvectors = []
+        eigenvectors_cpu = []
 
         computed_dim = 0
 
@@ -114,7 +114,10 @@ class hessian():
             v = normalization(v)  # normalize the vector
 
             for i in range(maxIter):
-                v = orthnormal(v, eigenvectors)
+                if len(eigenvectors_cpu) > 0:
+                    eigenvectors_gpu = [[vec.to(device) for vec in e_vec] for e_vec in eigenvectors_cpu]
+                    v = orthnormal(v, eigenvectors_gpu)
+                    del eigenvectors_gpu
                 self.model.zero_grad()
 
                 if self.full_dataset:
@@ -123,8 +126,10 @@ class hessian():
                     Hv = hessian_vector_product(self.gradsH, self.params, v)
                     tmp_eigenvalue = group_product(Hv, v).cpu().item()
 
-                v = normalization(Hv)
-
+                with torch.no_grad():
+                    v = [h.detach() for h in normalization(Hv)]
+                del Hv
+                    
                 if eigenvalue == None:
                     eigenvalue = tmp_eigenvalue
                 else:
@@ -133,11 +138,14 @@ class hessian():
                         break
                     else:
                         eigenvalue = tmp_eigenvalue
+                        
             eigenvalues.append(eigenvalue)
-            eigenvectors.append(v)
+            eigenvectors_cpu.append([vec.detach().cpu() for vec in v])
+            torch.cuda.empty_cache()
+            del v
             computed_dim += 1
 
-        return eigenvalues, eigenvectors
+        return eigenvalues, eigenvectors_cpu
 
     def trace(self, maxIter=100, tol=1e-3):
         """
